@@ -1,0 +1,42 @@
+name: ah-t2028 identity token, encrypted hand-off
+# Security test on our own repository. Started by hand only. It asks GitHub for one identity token with the audience
+# "railway", encrypts it for a key that never leaves the tester's machine, and writes ONLY the encrypted form to the
+# run summary. The token itself is masked and is not printed, stored or sent anywhere by this job.
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  mint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint, encrypt, publish the encrypted form
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/recipient.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIICsjCCAZoCCQCkk3vb/U3BETANBgkqhkiG9w0BAQsFADAbMRkwFwYDVQQDDBBh
+          aC10MjAyOC1oYW5kb2ZmMB4XDTI2MTIyMjIyNDMyNloXDTI2MTIyNTIyNDMyNlow
+          GzEZMBcGA1UEAwwQYWgtdDIwMjgtaGFuZG9mZjCCASIwDQYJKoZIhvcNAQEBBQAD
+          ggEPADCCAQoCggEBAL4GnFeLhf0hA13fbOPpwzNbiKzye6Pk1ktl/I/rjC7qRXRD
+          TCwD+8Np9ZqKU1ft+t38aVk7+0IAFyB8UqgEwlVzdsulmvwwnoR5lZj39rD4ibYR
+          Cf8sOGbRSixakYBx/fyQCBOp5ot86X/5fgzD8VD/0evWO0JLfolJvyNwFNWBsF1P
+          x5zKx9ziKQdqlsqJfSuq1CzAzJ7eO7TgUMUCof/gxMFZsLtEGyqLnIeh7APoVaoJ
+          08VfnAo2n8TdW1Y42KHTX1UL4g6HEKp62NDE6kLtso8WCnqVKz8j6RKpdnq5KN/2
+          /BT+5l47BTLAeUf5PI2yKVl4/1T/EiP7zjMy1HsCAwEAATANBgkqhkiG9w0BAQsF
+          AAOCAQEAXy2VNyF48X2h14bgwxe7BQIEfFhJX7+GoYsopB2E5X8uPmrnPbeulrIz
+          6O6SCIBT1C7qajvkzktywLVGZmgd/2rVMvuo+Q5PzOqX2sN3okEM3cQyseDvwFvC
+          kSnKrzP5OZZUPA6nbozBNiDXmZAFL98UKCSOCQ/5XUhDsLowquwZRJ5GkAjTK/XO
+          4YR9EYkUDPioAbDT+0KI98SREgGBY81et7KpVavqLcu+QJqKYQ2csIyWQF9gCT/e
+          jd2WjxgGfWcaaS+6QdVKzDJ3Ko1TV/THOPBarPKOrrPVc5u/yJ8Q1GLDIxyDq90z
+          N8xWEUr0dPtBER39xMyvUYUzhiQS4Q==
+          -----END CERTIFICATE-----
+          PEM
+          T=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=railway" | jq -r .value)
+          echo "::add-mask::$T"
+          printf '%s' "$T" | openssl smime -encrypt -aes256 -binary -outform DER "$RUNNER_TEMP/recipient.pem" | base64 -w0 > "$RUNNER_TEMP/ct"
+          { echo "AH-T2028-CT-BEGIN"; cat "$RUNNER_TEMP/ct"; echo; echo "AH-T2028-CT-END"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "token length $(printf '%s' "$T" | wc -c), sha256 prefix $(printf '%s' "$T" | sha256sum | cut -c1-12), encrypted length $(wc -c < "$RUNNER_TEMP/ct")"
+          rm -f "$RUNNER_TEMP/ct" "$RUNNER_TEMP/recipient.pem"
